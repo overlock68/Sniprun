@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sniprun"
+version = "0.1.0"
+description = "Run any command and return a compact, context-saving summary."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+sniprun = "sniprun.cli:main"
+sniprun-mcp = "sniprun.mcp_server:main"
