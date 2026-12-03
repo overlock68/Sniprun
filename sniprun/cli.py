@@ -4,18 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import subprocess
 import sys
-import time
 
-from sniprun.adapters import get_adapter
-
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-
-
-def strip_ansi(text: str) -> str:
-    return ANSI_RE.sub("", text)
+from sniprun.runner import format_text, run_command, strip_ansi, timeout_seconds
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,6 +15,12 @@ def main(argv: list[str] | None = None) -> int:
         description="Run any command and return a compact, context-saving summary.",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    parser.add_argument("--timeout", type=timeout_seconds, metavar="SECONDS",
+                        help="Stop the process tree after this many seconds; default: unlimited.")
+    parser.add_argument("--keep-log", action="store_true", help="Retain complete merged output in .sniprun/logs.")
+    parser.add_argument("--log-dir", help="Retain logs in this directory (implies --keep-log).")
+    parser.add_argument("--expect-marker", help="Require this literal marker in command output.")
+    parser.add_argument("--expect-file", help="Require a new or changed output file relative to the working directory.")
     parser.add_argument(
         "cmd",
         nargs=argparse.REMAINDER,
@@ -38,39 +35,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
 
-    start = time.perf_counter()
-    proc = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    duration_s = round(time.perf_counter() - start, 2)
-    cleaned = strip_ansi(proc.stdout or "")
-
-    adapter = get_adapter(cmd)
-    summary = adapter.parse(cleaned, proc.returncode, duration_s)
-
+    result = run_command(cmd, keep_log=args.keep_log, log_dir=args.log_dir,
+                         expect_marker=args.expect_marker, expect_file=args.expect_file,
+                         timeout_s=args.timeout)
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "status": summary.status,
-                    "adapter": adapter.name,
-                    "duration_s": summary.duration_s,
-                    "summary": summary.summary_line,
-                    "errors": summary.errors,
-                }
-            )
-        )
+        # Preserve the original JSON fields unless an option adds metadata.
+        payload = {key: value for key, value in result.items() if key != "exit_code"}
+        print(json.dumps(payload))
     else:
-        print(f"[{summary.status}] ({adapter.name}, {summary.duration_s}s) {summary.summary_line}")
-        for err in summary.errors:
-            print(f"  {err}")
-
-    return proc.returncode
+        print(format_text(result))
+    return result["exit_code"] or (1 if result["status"] == "FAIL" else 0)
 
 
 if __name__ == "__main__":
